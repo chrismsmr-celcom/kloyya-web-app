@@ -61,10 +61,15 @@ describe('resolveAiProvider', () => {
     expect(
       resolveAiProvider({
         provider: 'openai',
+        openaiApiKey: undefined,
         openaiModel: 'gpt-4o-mini',
+        anthropicApiKey: undefined,
         anthropicModel: 'claude-opus-4-8',
+        perplexityApiKey: undefined,
         perplexityChatModel: 'sonar',
+        nvidiaApiKey: undefined,
         nvidiaModel: 'openai/gpt-oss-120b',
+        huggingfaceApiKey: undefined,
         huggingfaceModel: 'deepseek-ai/DeepSeek-V4-Flash:novita',
       }),
     ).toBeNull();
@@ -226,22 +231,16 @@ describe('NVIDIA provider', () => {
     expect(seenBody['max_tokens']).toBe(400 + 1500);
   });
 
-  it('falls back to the reasoning trace when the model never wrote a final answer', async () => {
-    // openai/gpt-oss-120b, live: with too little budget, `content` comes back
-    // null while `reasoning_content` holds real text — this is exactly the
-    // shape that made every real Ask/briefing/summary call fail as "no
-    // message" until the fallback below was added.
+  it('does not expose the reasoning trace when no final answer was generated', async () => {
     const provider = resolveAiProvider(only('nvidia'))!;
 
-    const { text } = await provider.complete({
+    await expect(provider.complete({
       system: 's',
       messages: [{ role: 'user', content: 'q' }],
       fetchImpl: capture({
-        choices: [{ message: { content: null, reasoning_content: 'Probably "Hi".' } }],
+        choices: [{ message: { content: null, reasoning_content: 'Private reasoning must not be shown.' } }],
       }),
-    });
-
-    expect(text).toBe('Probably "Hi".');
+    })).rejects.toThrow('NVIDIA returned no final answer.');
   });
 
   it('maps a non-2xx to a transient AiError without echoing the body', async () => {
@@ -302,7 +301,7 @@ describe('Hugging Face provider', () => {
  * settings that make it safe, because both look removable to a passing reader.
  */
 describe('Perplexity provider', () => {
-  it('always disables search, so the answer cannot smuggle in the open web', async () => {
+  it('uses the Agent API without enabling web search by default', async () => {
     let seenUrl = '';
     let seenBody: Record<string, unknown> = {};
     const provider = resolveAiProvider(only('perplexity'))!;
@@ -310,32 +309,46 @@ describe('Perplexity provider', () => {
     const { text } = await provider.complete({
       system: 'You are Kloyya.',
       messages: [{ role: 'user', content: 'Hi' }],
-      fetchImpl: capture({ choices: [{ message: { content: 'Hello.' } }] }, 200, (url, init) => {
+      fetchImpl: capture({ output_text: 'Hello.' }, 200, (url, init) => {
         seenUrl = url;
         seenBody = JSON.parse(String(init?.body));
       }),
     });
 
     expect(text).toBe('Hello.');
-    expect(seenUrl).toContain('api.perplexity.ai');
-    // Verified against the live API: without this, Sonar searches anyway and
-    // footnotes the result, citing pages the user's citation list never saw.
-    expect(seenBody['disable_search']).toBe(true);
-    expect((seenBody['messages'] as { role: string }[])[0]).toMatchObject({ role: 'system' });
+    expect(seenUrl).toContain('/v1/agent');
+    expect(seenBody['input']).toContain('SYSTEM INSTRUCTIONS:');
+    expect(seenBody['tools']).toBeUndefined();
   });
 
-  it('strips footnote markers out of the answer', async () => {
+  it('extracts text from Agent API output blocks and strips footnote markers', async () => {
     const provider = resolveAiProvider(only('perplexity'))!;
 
     const { text } = await provider.complete({
       system: 's',
       messages: [{ role: 'user', content: 'q' }],
       fetchImpl: capture({
-        choices: [{ message: { content: 'Dana owns the migration [1][3]. Ask her [7].' } }],
+        output: [{ content: [{ type: 'output_text', text: 'Dana owns the migration [1][3]. Ask her [7].' }] }],
       }),
     });
 
     expect(text).toBe('Dana owns the migration. Ask her.');
+  });
+
+  it('does not enable web search unless explicitly requested', async () => {
+    let seenBody: Record<string, unknown> = {};
+    const provider = resolveAiProvider(only('perplexity'))!;
+
+    await provider.complete({
+      system: 's',
+      messages: [{ role: 'user', content: 'q' }],
+      allowWebSearch: true,
+      fetchImpl: capture({ output_text: 'ok' }, 200, (_url, init) => {
+        seenBody = JSON.parse(String(init?.body));
+      }),
+    });
+
+    expect(seenBody['tools']).toEqual([{ type: 'web_search' }]);
   });
 
   it('maps a non-2xx to a transient AiError without echoing the body', async () => {

@@ -192,7 +192,7 @@ function perplexityAgentProvider(apiKey: string, model: string): AiProvider {
 
       const text = extractPerplexityText(await response.json());
       if (!text) throw new AiError('Perplexity Agent returned no text.');
-      return { text };
+      return { text: stripFootnoteMarkers(text) };
     },
   };
 }
@@ -210,15 +210,17 @@ function nvidiaProvider(apiKey: string, model: string): AiProvider {
         },
         body: JSON.stringify({
           model,
-          max_tokens: (params.maxTokens ?? DEFAULT_MAX_TOKENS) + 400,
+          max_tokens: (params.maxTokens ?? DEFAULT_MAX_TOKENS) + 1500,
           messages: [{ role: 'system', content: params.system }, ...params.messages],
         }),
       }, 'NVIDIA');
 
       if (!response.ok) throw new AiError(`NVIDIA request failed (HTTP ${response.status}).`);
-      const body = (await response.json()) as { choices?: { message?: { content?: string } }[] };
+      const body = (await response.json()) as { choices?: { message?: { content?: string | null } }[] };
       const text = body.choices?.[0]?.message?.content;
-      if (typeof text !== 'string') throw new AiError('NVIDIA returned no message.');
+      // Never expose reasoning_content as a user-facing answer. If the model
+      // exhausted its output budget before a final answer, fail closed.
+      if (typeof text !== 'string' || text.length === 0) throw new AiError('NVIDIA returned no final answer.');
       return { text };
     },
   };
