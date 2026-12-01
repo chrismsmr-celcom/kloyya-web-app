@@ -2,7 +2,7 @@
 
 This document is a reality-based snapshot of the current repository. It is intentionally conservative: a UI screen, mock service, type definition, or roadmap item does not by itself mean a production capability is implemented.
 
-Last reviewed: 2026-11-30
+Last reviewed: 2026-12-01
 
 ## Status definitions
 
@@ -38,7 +38,7 @@ Last reviewed: 2026-11-30
 
 ## Frontend service registry
 
-When `NEXT_PUBLIC_USE_REAL_API=true`, the following frontend services are wired to HTTP-backed implementations:
+The current `apps/web/services/index.ts` selects an HTTP-backed service for every registered domain when `NEXT_PUBLIC_USE_REAL_API=true`:
 
 - auth
 - ask
@@ -46,23 +46,28 @@ When `NEXT_PUBLIC_USE_REAL_API=true`, the following frontend services are wired 
 - drafts
 - documents
 - feedback
-- organization
-- integrations
-- tasks
-- projects
 - intelligence
-
-The following remain mock-backed in `apps/web/services/index.ts`:
-
+- tasks
 - sources
+- integrations
 - calendar
 - meetings
 - inbox
 - knowledge
+- projects
+- organization
 - search
 - notifications
 
-This distinction matters: a real provider sync path does not automatically mean every related UI service is connected to that data.
+When real API mode is disabled, the registry selects the corresponding mock services.
+
+**Important:** an HTTP-backed service class does not mean that every capability in that domain is complete. Some service methods are partial, return deliberately empty data, or explicitly fail when the corresponding backend workflow has not been built. For example:
+
+- `HttpIntelligenceService.getDashboard()` calls the real dashboard endpoint, but recommendation listing and recommendation outcome/feedback methods deliberately throw because the recommendation pipeline is not implemented.
+- The real knowledge service currently represents uploaded documents as articles; `getGraph()` deliberately returns an empty graph because entity and relationship extraction is not implemented.
+- The real dashboard returns workspace data that exists today; it does not imply a production proactive briefing, recommendation, or agent pipeline.
+
+Track capability completeness at the workflow level, not merely by whether a service class is named `Http*`.
 
 ## Current product definition
 
